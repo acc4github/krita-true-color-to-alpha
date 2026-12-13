@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/3ebf2272-d0f4-4b24-8b16-33ee7dc1694f
 ## Requirements
 
 - Krita 5.2 or later (tested with Python 3.13)
-- NumPy
+- NumPy (for processing speed)
 
 ## Installation
 
