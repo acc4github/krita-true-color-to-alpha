@@ -18,13 +18,12 @@ https://github.com/user-attachments/assets/3ebf2272-d0f4-4b24-8b16-33ee7dc1694f
 - Progress bar
 - Non-destructive: the result is always written to a new layer
 - Option to keep or remove the original layer
-- Automatic NumPy download on first run (Only tested on Windows 64-bit)
+- Automatic NumPy download on first run (tested on Windows 64-bit only)
 
 ## Requirements
 
 - Krita 5.2 or later (tested with Python 3.13)
-- Windows 64-bit for automatic NumPy download  
-  (other platforms: place a matching NumPy wheel in the plugin’s `libs` folder)
+- NumPy
 
 ## Installation
 
