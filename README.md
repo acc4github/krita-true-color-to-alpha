@@ -37,12 +37,11 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
 
 ## Usage
 
-1. Select an 8-bit RGBA paint layer.
+1. Select a layer (8-bit RGBA paint layer).
 2. Run the plugin.
 3. Pick the color you want to make transparent.
-4. Adjust the two thresholds.
-5. Enable **Preview** to see the result on a temporary layer (the original layer is hidden during preview).
-6. Click **OK**.
+4. Adjust the two thresholds if needed.
+5. Click **OK**.
    - By default the original layer is removed and the result layer remains.
    - Tick **Keep original layer** if you want to preserve it (it stays hidden).
 
@@ -50,6 +49,7 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
 
 - Currently supports only 8-bit RGBA layers.
 - The result is always written to a new layer to avoid destructive changes with direct `setPixelData` on existing layers.
+- Preview also uses the temporary layer (the original layer is hidden during preview). **This will create undo steps in Krita's undo history.**
 - NumPy is downloaded on first use and stored inside the plugin folder (`libs/`). Deleting the plugin folder removes everything.
 - I checked the overall plugin architecture by myself and addressed all the bugs I could find, but the code itself is written by Grok for the most part. Use it at your own risk.
 
