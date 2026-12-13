@@ -143,7 +143,7 @@ class TrueColorToAlphaDialog(QDialog):
             "Preview creates a temporary layer.\n"
             "Using the preview will leave an add/remove pair in the undo history."
         )
-        preview_warn.setStyleSheet("color: #c06000; font-size: 11px;")
+        preview_warn.setStyleSheet("font-size: 11px;")
         preview_warn.setWordWrap(True)
         layout.addWidget(preview_warn)
 
@@ -155,7 +155,7 @@ class TrueColorToAlphaDialog(QDialog):
             "The result is always written to a new layer to avoid destructive changes.\n"
             "By default the original layer is removed. Tick “Keep original layer” to leave it. (Either way, it will be added to the undo history.)"
         )
-        warn.setStyleSheet("color: #c06000; font-size: 11px;")
+        warn.setStyleSheet("font-size: 11px;")
         warn.setWordWrap(True)
         layout.addWidget(warn)
 
