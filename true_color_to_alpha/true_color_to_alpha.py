@@ -9,6 +9,7 @@ from PyQt5.QtGui import QColor
 from .numpy_bootstrap import ensure_numpy
 
 def color_to_alpha_numpy(img, target, t_thresh, o_thresh):
+    """GIMP-style Color to Alpha (vectorized). img is float32 RGBA in 0–1."""
     src = img[..., :3]
     alpha_in = img[..., 3]
     color = target.reshape(1, 1, 3)
@@ -40,9 +41,11 @@ def color_to_alpha_numpy(img, target, t_thresh, o_thresh):
     return np.concatenate([new_rgb, new_a[..., np.newaxis]], axis=2)
 
 class Worker(QThread):
-    finished = pyqtSignal(bytes, int)
-    progress = pyqtSignal(int, int)
-    cancelled = pyqtSignal(int)
+    """Background worker that processes the image in horizontal strips."""
+    finished = pyqtSignal(bytes, int)   # result bytes + job_id
+    progress = pyqtSignal(int, int)     # percent + job_id
+    cancelled = pyqtSignal(int)         # job_id
+    exited = pyqtSignal(int)            # always emitted when the thread ends
 
     def __init__(self, img, target, t_th, o_th, job_id):
         super().__init__()
@@ -54,30 +57,35 @@ class Worker(QThread):
         self._cancel = False
 
     def cancel(self):
+        """Request stop at the next strip boundary."""
         self._cancel = True
 
     def run(self):
-        h = self.img.shape[0]
-        strip_h = max(32, h // 20)
-        result = np.empty_like(self.img)
+        try:
+            h = self.img.shape[0]
+            strip_h = max(32, h // 20)          # adaptive strip height
+            result = np.empty_like(self.img)
 
-        for y in range(0, h, strip_h):
+            for y in range(0, h, strip_h):
+                if self._cancel:
+                    self.cancelled.emit(self.job_id)
+                    return
+                y2 = min(y + strip_h, h)
+                result[y:y2] = color_to_alpha_numpy(
+                    self.img[y:y2], self.target, self.t_th, self.o_th
+                )
+                self.progress.emit(int(y2 * 100 / h), self.job_id)
+
             if self._cancel:
                 self.cancelled.emit(self.job_id)
                 return
-            y2 = min(y + strip_h, h)
-            result[y:y2] = color_to_alpha_numpy(
-                self.img[y:y2], self.target, self.t_th, self.o_th
-            )
-            self.progress.emit(int(y2 * 100 / h), self.job_id)
 
-        if self._cancel:
-            self.cancelled.emit(self.job_id)
-            return
-
-        rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
-        bgra = rgba[..., [2, 1, 0, 3]].tobytes()
-        self.finished.emit(bgra, self.job_id)
+            rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
+            bgra = rgba[..., [2, 1, 0, 3]].tobytes()
+            self.finished.emit(bgra, self.job_id)
+        finally:
+            # Always signal that the thread has fully exited
+            self.exited.emit(self.job_id)
 
 class TrueColorToAlphaDialog(QDialog):
     def __init__(self, node, bounds, original_pd):
@@ -87,12 +95,14 @@ class TrueColorToAlphaDialog(QDialog):
         self.original_visible = node.visible()
         self.bounds = bounds
         self.original_pd = bytearray(original_pd)
-        self.preview_on = True          # default on
+        self.preview_on = True
         self.target_color = QColor(255, 255, 255)
         self.job_id = 0
         self.current_worker = None
+        self.pending_job_id = None          # job to start once current worker exits
         self.previous_active = None
 
+        # Debounce rapid slider moves
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
         self.debounce.timeout.connect(self.start_preview_job)
@@ -104,6 +114,7 @@ class TrueColorToAlphaDialog(QDialog):
     def _build_ui(self):
         layout = QVBoxLayout(self)
 
+        # --- Color picker ---
         color_layout = QHBoxLayout()
         self.color_btn = QPushButton("Pick Color")
         self.color_btn.clicked.connect(self.pick_color)
@@ -116,6 +127,7 @@ class TrueColorToAlphaDialog(QDialog):
         color_layout.addStretch()
         layout.addLayout(color_layout)
 
+        # --- Transparency threshold ---
         layout.addWidget(QLabel("Transparency Threshold"))
         t_layout = QHBoxLayout()
         self.trans_slider = self._make_slider(0, 1000, 0)
@@ -125,6 +137,7 @@ class TrueColorToAlphaDialog(QDialog):
         t_layout.addWidget(self.trans_label)
         layout.addLayout(t_layout)
 
+        # --- Opacity threshold ---
         layout.addWidget(QLabel("Opacity Threshold"))
         o_layout = QHBoxLayout()
         self.opac_slider = self._make_slider(0, 1000, 1000)
@@ -134,8 +147,9 @@ class TrueColorToAlphaDialog(QDialog):
         o_layout.addWidget(self.opac_label)
         layout.addLayout(o_layout)
 
+        # --- Preview checkbox ---
         self.preview_cb = QCheckBox("Preview")
-        self.preview_cb.setChecked(True)          # default on
+        self.preview_cb.setChecked(True)
         self.preview_cb.stateChanged.connect(self.toggle_preview)
         layout.addWidget(self.preview_cb)
 
@@ -173,7 +187,6 @@ class TrueColorToAlphaDialog(QDialog):
         self.trans_slider.valueChanged.connect(self.on_slider_change)
         self.opac_slider.valueChanged.connect(self.on_slider_change)
 
-        # Start the first preview immediately
         self.schedule_preview()
 
     def _make_slider(self, minv, maxv, val):
@@ -187,22 +200,62 @@ class TrueColorToAlphaDialog(QDialog):
             f"background-color: {self.target_color.name()}; border: 1px solid #555;"
         )
 
-    def _cancel_worker(self):
+    def _disconnect_worker(self, worker):
+        """Safely disconnect all signals from a worker."""
+        if worker is None:
+            return
+        try:
+            worker.progress.disconnect()
+            worker.finished.disconnect()
+            worker.cancelled.disconnect()
+            worker.exited.disconnect()
+        except TypeError:
+            pass  # already disconnected
+
+    def _launch_worker(self, job_id):
+        """Create, connect, and start a new Worker for the given job_id."""
+        self.progress.setValue(0)
+        target, t_th, o_th = self.get_params()
+        img = self.pd_to_float(self.original_pd)
+
+        worker = Worker(img, target, t_th, o_th, job_id)
+        worker.progress.connect(self.on_progress)
+        worker.finished.connect(self.on_worker_finished)
+        worker.cancelled.connect(self.on_cancelled)
+        worker.exited.connect(self.on_worker_exited)
+        self.current_worker = worker
+        worker.start()
+
+    def _request_job(self):
+        """
+        Request a new preview job.
+        If a worker is already running, cancel it and remember the new job ID.
+        The actual start happens later in on_worker_exited.
+        """
+        if not self.preview_on:
+            return
+
+        self.ensure_result_layer()
+        self.job_id += 1
+        new_id = self.job_id
+        self.pending_job_id = new_id
+
         if self.current_worker and self.current_worker.isRunning():
             self.current_worker.cancel()
+            return  # wait for on_worker_exited
 
-    # --- Visibility helpers -------------------------------------------------
-    # Quiet: plain setVisible (not recorded in undo). Used for temporary preview.
-    # Loud:  toggle_layer_visibility action (recorded in undo). Used only for the final keep-original hide.
+        # Nothing running — start immediately
+        self.pending_job_id = None
+        self._launch_worker(new_id)
 
+    # --- Layer visibility helpers ------------------------------------------
     def _quiet_set_visible(self, node, visible):
-        """Temporary visibility change. Not recorded in the undo stack."""
+        """Visibility change that is NOT recorded in the undo stack."""
         node.setVisible(visible)
         Krita.instance().activeDocument().refreshProjection()
 
     def _loud_set_visible(self, node, visible, force=False):
-        """Visibility change via the UI action so it is recorded in undo.
-        force=True temporarily flips the state so the action always fires."""
+        """Visibility change that IS recorded in the undo stack (via action)."""
         if not force and node.visible() == visible:
             return
         doc = Krita.instance().activeDocument()
@@ -210,20 +263,18 @@ class TrueColorToAlphaDialog(QDialog):
             self.previous_active = doc.activeNode()
         doc.setActiveNode(node)
         if force and node.visible() == visible:
-            node.setVisible(not visible)  # temporary flip so the action records a change
+            node.setVisible(not visible)
         Krita.instance().action("toggle_layer_visibility").trigger()
         if self.previous_active:
             doc.setActiveNode(self.previous_active)
         doc.refreshProjection()
 
     def ensure_result_layer(self):
-        """Create and add the result layer once. Subsequent calls only ensure it is visible."""
+        """Create the preview result layer once and keep it visible."""
         if self.result_node is None:
-            doc = Krita.instance().activeDocument()
             self.result_node = self.node.duplicate()
             self.result_node.setName(self.node.name() + " (Preview)")
             self.node.parentNode().addChildNode(self.result_node, self.node)
-        # Always show result and hide original while preview is active
         self._quiet_set_visible(self.result_node, True)
         self._quiet_set_visible(self.node, False)
 
@@ -267,20 +318,7 @@ class TrueColorToAlphaDialog(QDialog):
             self.debounce.start(25)
 
     def start_preview_job(self):
-        if not self.preview_on:
-            return
-        self.ensure_result_layer()
-        self._cancel_worker()
-        self.job_id += 1
-        self.progress.setValue(0)
-
-        target, t_th, o_th = self.get_params()
-        img = self.pd_to_float(self.original_pd)
-        self.current_worker = Worker(img, target, t_th, o_th, self.job_id)
-        self.current_worker.progress.connect(self.on_progress)
-        self.current_worker.finished.connect(self.on_worker_finished)
-        self.current_worker.cancelled.connect(self.on_cancelled)
-        self.current_worker.start()
+        self._request_job()
 
     def on_progress(self, pct, job_id):
         if job_id == self.job_id:
@@ -296,14 +334,28 @@ class TrueColorToAlphaDialog(QDialog):
         if job_id == self.job_id:
             self.progress.setValue(0)
 
+    def on_worker_exited(self, job_id):
+        """Called only after a worker has fully exited. Starts any pending newer job."""
+        if self.current_worker and self.current_worker.job_id == job_id:
+            self._disconnect_worker(self.current_worker)
+            self.current_worker = None
+
+        if self.pending_job_id is not None and self.pending_job_id != job_id:
+            next_id = self.pending_job_id
+            self.pending_job_id = None
+            if self.preview_on:
+                self._launch_worker(next_id)
+
     def toggle_preview(self, state):
         self.preview_on = bool(state)
         if self.preview_on:
             self.schedule_preview()
         else:
-            self._cancel_worker()
+            self.pending_job_id = None
+            if self.current_worker and self.current_worker.isRunning():
+                self.current_worker.cancel()
             self.progress.setValue(0)
-            self.hide_result_layer()   # only hide, do not remove
+            self.hide_result_layer()
 
     def on_slider_change(self, _value):
         self.trans_label.setText(f"{self.trans_slider.value()/1000.0:.3f}")
@@ -317,10 +369,24 @@ class TrueColorToAlphaDialog(QDialog):
             self._update_color_preview()
             self.schedule_preview()
 
+    def closeEvent(self, event):
+        """Cleanup when the dialog is closed with the window X button."""
+        self.pending_job_id = None
+        if self.current_worker and self.current_worker.isRunning():
+            self.current_worker.cancel()
+            self.current_worker.wait(500)
+        self._disconnect_worker(self.current_worker)
+        self.current_worker = None
+        self.remove_result_layer()
+        super().closeEvent(event)
+
     def accept(self):
-        self._cancel_worker()
-        if self.current_worker:
-            self.current_worker.wait()
+        self.pending_job_id = None
+        if self.current_worker and self.current_worker.isRunning():
+            self.current_worker.cancel()
+            self.current_worker.wait(1000)
+        self._disconnect_worker(self.current_worker)
+        self.current_worker = None
 
         if self.result_node is None:
             self.ensure_result_layer()
@@ -335,7 +401,6 @@ class TrueColorToAlphaDialog(QDialog):
         self.result_node.setName(self.node.name() + " (True Color to Alpha)")
         self.write_to_node(self.result_node, final_bytes)
 
-        # Restore original visibility before the final decision
         self._quiet_set_visible(self.node, self.original_visible)
 
         if not self.keep_original_cb.isChecked():
@@ -343,15 +408,19 @@ class TrueColorToAlphaDialog(QDialog):
             if parent:
                 parent.removeChildNode(self.node)
         else:
-            # One undoable hide for the keep-original path
             self._loud_set_visible(self.node, False, force=True)
 
         self.result_node = None
         super().accept()
 
     def reject(self):
-        self._cancel_worker()
-        self.remove_result_layer()   # remove once on cancel
+        self.pending_job_id = None
+        if self.current_worker and self.current_worker.isRunning():
+            self.current_worker.cancel()
+            self.current_worker.wait(500)
+        self._disconnect_worker(self.current_worker)
+        self.current_worker = None
+        self.remove_result_layer()
         super().reject()
 
 class TrueColorToAlphaExtension(Extension):
