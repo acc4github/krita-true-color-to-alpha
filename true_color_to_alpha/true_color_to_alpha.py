@@ -153,7 +153,7 @@ class TrueColorToAlphaDialog(QDialog):
 
         warn = QLabel(
             "The result is always written to a new layer to avoid destructive changes.\n"
-            "By default the original layer is removed. Tick “Keep original layer” to leave it (it stays hidden)."
+            "By default the original layer is removed. Tick “Keep original layer” to leave it. (Either way, it will be added to the undo history.)"
         )
         warn.setStyleSheet("color: #c06000; font-size: 11px;")
         warn.setWordWrap(True)
