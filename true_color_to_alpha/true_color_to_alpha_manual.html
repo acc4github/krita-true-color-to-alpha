@@ -7,7 +7,7 @@
 <body>
     <h1>True Color to Alpha</h1>
 
-    <p>This is a plugin to remove a chosen color from the selected layer and turns that color into transparency, in the style of GIMP’s legacy Color to Alpha filter. It preserves the original color better than the Krita's native Color to Alpha (as of December 13, 2026).</p>
+    <p>This is a plugin to remove a chosen color from the selected layer and turns that color into transparency, in the style of GIMP’s legacy Color to Alpha filter. It preserves the original color better than the Krita's native Color to Alpha (as of December 2026).</p>
 
     <h2>How to use</h2>
     <p>Select a paint layer, then run <b>Tools → Scripts → True Color to Alpha</b>.</p>
@@ -39,7 +39,7 @@
     <h2>Notes (important)</h2>
     <ul>
         <li>Works on 8-bit RGBA paint layers only.</li>
-        <li>The result is always written to a new layer.</li>
+        <li>Including the Preview, the result is always written to a new layer. <strong> This will create undo steps in Krita's undo history.</strong> </li>
         <li>Requires NumPy (the plugin can download it automatically the first time).</li>
         <li>Preview uses a temporary layer so the original is not modified until you press OK.</li>
     </ul>
@@ -47,7 +47,7 @@
     <h2>Creator's Note</h2>
     <p>Plugin by acc4commisions, developed with assistance from Grok 4.7 (xAI).<br/>
 I checked the overall plugin architecture by myself and addressed all the bugs I could find, but the code itself is written by Grok for the most part. Use it at your own risk.<br/>
-If you have any questions, but reports, etc, let me know! → acc4commissions@gmail.com
+If you have any questions, but reports, etc, let me know. → acc4commissions@gmail.com
 </p>
 
 </body>
