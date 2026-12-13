@@ -40,6 +40,30 @@ def color_to_alpha_numpy(img, target, t_thresh, o_thresh):
     new_a = alpha_in * alpha
     return np.concatenate([new_rgb, new_a[..., np.newaxis]], axis=2)
 
+def color_to_alpha_numpy_fast_01(img, target):
+    """
+    Specialized fast path for the common case: transparency threshold = 0,
+    opacity threshold = 1. Equivalent result, fewer operations.
+    """
+    src = img[..., :3]
+    alpha_in = img[..., 3]
+    color = target.reshape(1, 1, 3)
+    diff = np.abs(src - color)
+
+    # Per-channel candidate alpha (thresholds 0/1)
+    a_cand = np.zeros_like(diff)
+    lower = src < color
+    a_cand = np.where(lower, np.where(color > 1e-5, diff / color, 1.0), a_cand)
+    a_cand = np.where(~lower, np.where((1.0 - color) > 1e-5, diff / (1.0 - color), 1.0), a_cand)
+    # Exact matches stay 0
+    a_cand = np.where(diff < 1e-5, 0.0, a_cand)
+
+    alpha = np.max(a_cand, axis=2)
+    inv_a = np.where(alpha > 1e-5, 1.0 / alpha, 0.0)[..., np.newaxis]
+    new_rgb = np.clip(color + (src - color) * inv_a, 0.0, 1.0)
+    new_a = alpha_in * alpha
+    return np.concatenate([new_rgb, new_a[..., np.newaxis]], axis=2)
+
 class Worker(QThread):
     """Background worker that processes the image in horizontal strips."""
     finished = pyqtSignal(bytes, int)   # result bytes + job_id
@@ -55,6 +79,8 @@ class Worker(QThread):
         self.o_th = o_th
         self.job_id = job_id
         self._cancel = False
+        # Choose the fast path when thresholds are exactly 0 and 1
+        self.use_fast = (abs(t_th) < 1e-6 and abs(o_th - 1.0) < 1e-6)
 
     def cancel(self):
         """Request stop at the next strip boundary."""
@@ -65,15 +91,19 @@ class Worker(QThread):
             h = self.img.shape[0]
             strip_h = max(32, h // 20)          # adaptive strip height
             result = np.empty_like(self.img)
+            process = color_to_alpha_numpy_fast_01 if self.use_fast else color_to_alpha_numpy
 
             for y in range(0, h, strip_h):
                 if self._cancel:
                     self.cancelled.emit(self.job_id)
                     return
                 y2 = min(y + strip_h, h)
-                result[y:y2] = color_to_alpha_numpy(
-                    self.img[y:y2], self.target, self.t_th, self.o_th
-                )
+                if self.use_fast:
+                    result[y:y2] = process(self.img[y:y2], self.target)
+                else:
+                    result[y:y2] = process(
+                        self.img[y:y2], self.target, self.t_th, self.o_th
+                    )
                 self.progress.emit(int(y2 * 100 / h), self.job_id)
 
             if self._cancel:
@@ -101,6 +131,10 @@ class TrueColorToAlphaDialog(QDialog):
         self.current_worker = None
         self.pending_job_id = None          # job to start once current worker exits
         self.previous_active = None
+        self.last_preview_params = None     # for final reuse on OK
+
+        # Create the float buffer once (reused by every job)
+        self.original_float = self.pd_to_float(self.original_pd)
 
         # Debounce rapid slider moves
         self.debounce = QTimer(self)
@@ -216,7 +250,7 @@ class TrueColorToAlphaDialog(QDialog):
         """Create, connect, and start a new Worker for the given job_id."""
         self.progress.setValue(0)
         target, t_th, o_th = self.get_params()
-        img = self.pd_to_float(self.original_pd)
+        img = self.original_float                       # reuse the pre-built buffer
 
         worker = Worker(img, target, t_th, o_th, job_id)
         worker.progress.connect(self.on_progress)
@@ -296,6 +330,7 @@ class TrueColorToAlphaDialog(QDialog):
         self._quiet_set_visible(self.node, self.original_visible)
 
     def get_params(self):
+        """Return (target_array, transparency_threshold, opacity_threshold)."""
         c = self.target_color
         target = np.array([c.red(), c.green(), c.blue()], dtype=np.float32) / 255.0
         return target, self.trans_slider.value() / 1000.0, self.opac_slider.value() / 1000.0
@@ -329,6 +364,9 @@ class TrueColorToAlphaDialog(QDialog):
             return
         self.progress.setValue(100)
         self.write_to_node(self.result_node, result_bytes)
+        # Remember the parameters that produced this preview
+        target, t, o = self.get_params()
+        self.last_preview_params = (tuple(target), t, o)
 
     def on_cancelled(self, job_id):
         if job_id == self.job_id:
@@ -388,18 +426,25 @@ class TrueColorToAlphaDialog(QDialog):
         self._disconnect_worker(self.current_worker)
         self.current_worker = None
 
-        if self.result_node is None:
-            self.ensure_result_layer()
-
         target, t_th, o_th = self.get_params()
-        img = self.pd_to_float(self.original_pd)
-        result = color_to_alpha_numpy(img, target, t_th, o_th)
+        current_params = (tuple(target), t_th, o_th)
 
-        rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
-        final_bytes = rgba[..., [2, 1, 0, 3]].tobytes()
-
-        self.result_node.setName(self.node.name() + " (True Color to Alpha)")
-        self.write_to_node(self.result_node, final_bytes)
+        # Reuse the preview result if it matches the final parameters
+        if (self.result_node is not None and
+            self.last_preview_params == current_params):
+            self.result_node.setName(self.node.name() + " (True Color to Alpha)")
+        else:
+            # Fall back to a fresh calculation (use fast path when applicable)
+            if self.result_node is None:
+                self.ensure_result_layer()
+            if abs(t_th) < 1e-6 and abs(o_th - 1.0) < 1e-6:
+                result = color_to_alpha_numpy_fast_01(self.original_float, target)
+            else:
+                result = color_to_alpha_numpy(self.original_float, target, t_th, o_th)
+            rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
+            final_bytes = rgba[..., [2, 1, 0, 3]].tobytes()
+            self.result_node.setName(self.node.name() + " (True Color to Alpha)")
+            self.write_to_node(self.result_node, final_bytes)
 
         self._quiet_set_visible(self.node, self.original_visible)
 
