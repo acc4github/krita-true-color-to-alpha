@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/3ebf2272-d0f4-4b24-8b16-33ee7dc1694f
 - Progress bar
 - Non-destructive: the result is always written to a new layer
 - Option to keep or remove the original layer
-- Automatic NumPy download on first run (Windows 64-bit)
+- Automatic NumPy download on first run (Only tested on Windows 64-bit)
 
 ## Requirements
 
