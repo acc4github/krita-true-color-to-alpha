@@ -47,7 +47,7 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
 
 ## Important Notes
 
-- Currently supports only 8-bit RGBA layers. (8-bit RGBA is the standardized default in Krita and for the most digital images.)
+- Currently supports only 8-bit RGBA layers. (8-bit per channel is the default in Krita and the practical default for the vast majority of digital images.)
 - The result is always written to a new layer to avoid destructive changes with direct `setPixelData` on existing layers. This is a workaround for Krita's current API limit. (As of December 2026)
 - Preview also uses the temporary layer (the original layer is hidden during preview). **This will create undo steps in Krita's undo history.**
 - NumPy is downloaded on first use and stored inside the plugin folder (`libs/`). Deleting the plugin folder removes everything.
