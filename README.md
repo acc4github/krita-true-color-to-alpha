@@ -2,7 +2,7 @@
 
 A Krita Python plugin that implements a GIMP-style “Color to Alpha” filter.
 
-Unlike Krita’s built-in Color to Alpha, this version preserves residual color (legacy GIMP behavior). It is useful when you want to remove a background color while keeping the original hue of semi-transparent areas.
+Unlike Krita’s built-in Color to Alpha (As of December 2026), this version preserves residual color (legacy GIMP behavior). It is useful when you want to remove a background color while keeping the original hue of semi-transparent areas.
 
 
 
@@ -37,7 +37,7 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
 
 ## Usage
 
-1. Select a layer (8-bit RGBA paint layer).
+1. Select a layer.
 2. Run the plugin.
 3. Pick the color you want to make transparent.
 4. Adjust the two thresholds if needed.
@@ -45,10 +45,10 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
    - By default the original layer is removed and the result layer remains.
    - Tick **Keep original layer** if you want to preserve it (it stays hidden).
 
-## Notes
+## Important Notes
 
-- Currently supports only 8-bit RGBA layers.
-- The result is always written to a new layer to avoid destructive changes with direct `setPixelData` on existing layers.
+- Currently supports only 8-bit RGBA layers. (8-bit RGBA is the standardized default in Krita and for the most digital images.)
+- The result is always written to a new layer to avoid destructive changes with direct `setPixelData` on existing layers. This is a workaround for Krita's current API limit. (As of December 2026)
 - Preview also uses the temporary layer (the original layer is hidden during preview). **This will create undo steps in Krita's undo history.**
 - NumPy is downloaded on first use and stored inside the plugin folder (`libs/`). Deleting the plugin folder removes everything.
 - I checked the overall plugin architecture by myself and addressed all the bugs I could find, but the code itself is written by Grok for the most part. Use it at your own risk.
@@ -61,3 +61,4 @@ GPL-3.0. See the `LICENSE` file.
 
 - Algorithm inspired by GIMP’s legacy Color to Alpha.
 - Development assistance: Grok 4.7 (xAI).
+
