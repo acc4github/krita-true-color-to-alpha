@@ -44,8 +44,9 @@ The command appears under **Tools → Scripts → True Color to Alpha**.
 ## Notes
 
 - Currently supports only 8-bit RGBA layers.
-- The result is always written to a new layer to avoid known undo-stack issues with direct `setPixelData` on existing layers.
-- NumPy is downloaded on first use and stored inside the plugin folder (`libs/`). Deleting the plugin folder removes it.
+- The result is always written to a new layer to avoid destructive changes with direct `setPixelData` on existing layers.
+- NumPy is downloaded on first use and stored inside the plugin folder (`libs/`). Deleting the plugin folder removes everything.
+- I checked the overall plugin architecture by myself and addressed all the bugs I could find, but the code itself is written by Grok for the most part. Use it at your own risk.
 
 ## License
 
