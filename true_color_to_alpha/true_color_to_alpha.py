@@ -139,6 +139,14 @@ class TrueColorToAlphaDialog(QDialog):
         self.preview_cb.stateChanged.connect(self.toggle_preview)
         layout.addWidget(self.preview_cb)
 
+        preview_warn = QLabel(
+            "Preview creates a temporary layer.\n"
+            "Using the preview will leave an add/remove pair in the undo history."
+        )
+        preview_warn.setStyleSheet("color: #c06000; font-size: 11px;")
+        preview_warn.setWordWrap(True)
+        layout.addWidget(preview_warn)
+
         self.keep_original_cb = QCheckBox("Keep original layer")
         self.keep_original_cb.setChecked(False)
         layout.addWidget(self.keep_original_cb)
@@ -209,16 +217,25 @@ class TrueColorToAlphaDialog(QDialog):
         doc.refreshProjection()
 
     def ensure_result_layer(self):
-        if self.result_node is not None:
+        """Create and add the result layer once. Subsequent calls only ensure it is visible."""
+        if self.result_node is None:
+            doc = Krita.instance().activeDocument()
+            self.result_node = self.node.duplicate()
+            self.result_node.setName(self.node.name() + " (Preview)")
+            self.node.parentNode().addChildNode(self.result_node, self.node)
+        # Always show result and hide original while preview is active
+        self._quiet_set_visible(self.result_node, True)
+        self._quiet_set_visible(self.node, False)
+
+    def hide_result_layer(self):
+        """Hide the result layer and restore the original (no undo entries)."""
+        if self.result_node is None:
             return
-        doc = Krita.instance().activeDocument()
-        self.result_node = self.node.duplicate()
-        self.result_node.setName(self.node.name() + " (Preview)")
-        self.node.parentNode().addChildNode(self.result_node, self.node)
-        self._quiet_set_visible(self.node, False)  # hide original for preview only
-        doc.refreshProjection()
+        self._quiet_set_visible(self.result_node, False)
+        self._quiet_set_visible(self.node, self.original_visible)
 
     def remove_result_layer(self):
+        """Remove the result layer completely (creates one undo entry)."""
         if self.result_node is None:
             return
         parent = self.result_node.parentNode()
@@ -286,7 +303,7 @@ class TrueColorToAlphaDialog(QDialog):
         else:
             self._cancel_worker()
             self.progress.setValue(0)
-            self.remove_result_layer()
+            self.hide_result_layer()   # only hide, do not remove
 
     def on_slider_change(self, _value):
         self.trans_label.setText(f"{self.trans_slider.value()/1000.0:.3f}")
@@ -334,7 +351,7 @@ class TrueColorToAlphaDialog(QDialog):
 
     def reject(self):
         self._cancel_worker()
-        self.remove_result_layer()
+        self.remove_result_layer()   # remove once on cancel
         super().reject()
 
 class TrueColorToAlphaExtension(Extension):
