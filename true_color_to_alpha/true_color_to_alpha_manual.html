@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>True Color to Alpha</title>
+</head>
+<body>
+    <h1>True Color to Alpha</h1>
+
+    <p>This is a plugin to remove a chosen color from the selected layer and turns that color into transparency, in the style of GIMP’s legacy Color to Alpha filter. It preserves the original color better than the Krita's native Color to Alpha (as of December 13, 2026).</p>
+
+    <h2>How to use</h2>
+    <p>Select a paint layer, then run <b>Tools → Scripts → True Color to Alpha</b>.</p>
+
+    <h2>Options</h2>
+
+    <p><b>Color</b><br/>
+    The color that will be made transparent. Click “Pick Color” to choose it. White is the default.</p>
+
+    <p><b>Transparency Threshold</b><br/>
+    Colors closer to the target color than this value become fully transparent.  
+    0.000 (default) means only the exact target color is fully removed.  
+    Raise it to remove a wider range of similar colors.</p>
+
+    <p><b>Opacity Threshold</b><br/>
+    Colors farther from the target color than this value stay fully opaque.  
+    1.000 (default) means almost all other colors remain opaque.  
+    Lower it to make more colors partially transparent.</p>
+
+    <p><b>Preview</b><br/>
+    Shows the result on a temporary layer while you adjust the settings.  
+    Enabled by default. Uncheck it to hide the preview.</p>
+
+    <p><b>Keep original layer</b><br/>
+    By default the original layer is removed and only the result layer remains.  
+    Tick this box to keep the original layer (it will be hidden).  
+    The hide is recorded in the undo history, so Ctrl+Z can restore its visibility.</p>
+
+    <h2>Notes (important)</h2>
+    <ul>
+        <li>Works on 8-bit RGBA paint layers only.</li>
+        <li>The result is always written to a new layer.</li>
+        <li>Requires NumPy (the plugin can download it automatically the first time).</li>
+        <li>Preview uses a temporary layer so the original is not modified until you press OK.</li>
+    </ul>
+
+    <h2>Creator's Note</h2>
+    <p>Plugin by acc4commisions, developed with assistance from Grok 4.7 (xAI).<br/>
+I checked the overall plugin architecture by myself and addressed all the bugs I could find, but the code itself is written by Grok for the most part. Use it at your own risk.<br/>
+If you have any questions, but reports, etc, let me know! → acc4commissions@gmail.com
+</p>
+
+</body>
+</html>

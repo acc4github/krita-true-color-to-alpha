@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=true_color_to_alpha
+X-Krita-Manual=true_color_to_alpha_manual.html
+X-Python-2-Compatible=false
+Name=True Color to Alpha
+Comment=GIMP-style Color to Alpha filter plugin that preserves residual color
