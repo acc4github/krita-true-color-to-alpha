@@ -2,7 +2,7 @@
 
 A Krita Python plugin that implements a GIMP-style “Color to Alpha” filter.
 
-Unlike Krita’s built-in Color to Alpha (as of December 2026), this version preserves residual color (legacy GIMP behavior). It is useful when you want to remove a background color while keeping the original hue of semi-transparent areas.
+Unlike Krita’s built-in Color to Alpha (as of December 2026), this version preserves residual color (legacy GIMP behavior). It is useful when you want to remove a background opaqueness while keeping the original hue of semi-transparent areas.
 
 https://github.com/user-attachments/assets/3ebf2272-d0f4-4b24-8b16-33ee7dc1694f
 
