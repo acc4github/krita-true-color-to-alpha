@@ -8,6 +8,12 @@ from PyQt5.QtGui import QColor
 
 from .numpy_bootstrap import ensure_numpy
 
+
+def _is_default_thresholds(t_th, o_th):
+    """True when thresholds are at their defaults (0, 1) — the fast path applies."""
+    return abs(t_th) < 1e-6 and abs(o_th - 1.0) < 1e-6
+
+
 def color_to_alpha_numpy(img, target, t_thresh, o_thresh):
     """GIMP-style Color to Alpha (vectorized). img is float32 RGBA in 0–1."""
     src = img[..., :3]
@@ -40,6 +46,7 @@ def color_to_alpha_numpy(img, target, t_thresh, o_thresh):
     new_a = alpha_in * alpha
     return np.concatenate([new_rgb, new_a[..., np.newaxis]], axis=2)
 
+
 def color_to_alpha_numpy_fast_01(img, target):
     """
     Specialized fast path for the common case: transparency threshold = 0,
@@ -64,6 +71,7 @@ def color_to_alpha_numpy_fast_01(img, target):
     new_a = alpha_in * alpha
     return np.concatenate([new_rgb, new_a[..., np.newaxis]], axis=2)
 
+
 class Worker(QThread):
     """Background worker that processes the image in horizontal strips."""
     finished = pyqtSignal(bytes, int)   # result bytes + job_id
@@ -79,8 +87,7 @@ class Worker(QThread):
         self.o_th = o_th
         self.job_id = job_id
         self._cancel = False
-        # Choose the fast path when thresholds are exactly 0 and 1
-        self.use_fast = (abs(t_th) < 1e-6 and abs(o_th - 1.0) < 1e-6)
+        self.use_fast = _is_default_thresholds(t_th, o_th)
 
     def cancel(self):
         """Request stop at the next strip boundary."""
@@ -116,6 +123,7 @@ class Worker(QThread):
         finally:
             # Always signal that the thread has fully exited
             self.exited.emit(self.job_id)
+
 
 class TrueColorToAlphaDialog(QDialog):
     def __init__(self, node, bounds, original_pd):
@@ -246,6 +254,15 @@ class TrueColorToAlphaDialog(QDialog):
         except TypeError:
             pass  # already disconnected
 
+    def _stop_worker(self, wait_ms=500):
+        """Cancel any running worker and tear it down. Safe to call repeatedly."""
+        self.pending_job_id = None
+        if self.current_worker and self.current_worker.isRunning():
+            self.current_worker.cancel()
+            self.current_worker.wait(wait_ms)
+        self._disconnect_worker(self.current_worker)
+        self.current_worker = None
+
     def _launch_worker(self, job_id):
         """Create, connect, and start a new Worker for the given job_id."""
         self.progress.setValue(0)
@@ -282,7 +299,11 @@ class TrueColorToAlphaDialog(QDialog):
         self.pending_job_id = None
         self._launch_worker(new_id)
 
-    # --- Layer visibility helpers ------------------------------------------
+    # --- Preview layer lifecycle -------------------------------------------
+    # Visibility helpers below manage the temporary preview layer. "_quiet"
+    # changes are NOT recorded in the undo stack; "_loud" changes go through
+    # the toggle_layer_visibility action so they ARE recorded.
+
     def _quiet_set_visible(self, node, visible):
         """Visibility change that is NOT recorded in the undo stack."""
         node.setVisible(visible)
@@ -329,6 +350,8 @@ class TrueColorToAlphaDialog(QDialog):
         self.result_node = None
         self._quiet_set_visible(self.node, self.original_visible)
 
+    # --- Parameter + pixel-data helpers ------------------------------------
+
     def get_params(self):
         """Return (target_array, transparency_threshold, opacity_threshold)."""
         c = self.target_color
@@ -347,6 +370,8 @@ class TrueColorToAlphaDialog(QDialog):
             self.bounds.width(), self.bounds.height()
         )
         Krita.instance().activeDocument().refreshProjection()
+
+    # --- Preview job scheduling and callbacks ------------------------------
 
     def schedule_preview(self):
         if self.preview_on:
@@ -407,45 +432,42 @@ class TrueColorToAlphaDialog(QDialog):
             self._update_color_preview()
             self.schedule_preview()
 
+    # --- Finalization ------------------------------------------------------
+
+    def _finalize_result(self, target, t_th, o_th):
+        """
+        Ensure self.result_node holds the final pixels for the given params.
+        Reuses the preview result when the parameters match; otherwise computes
+        synchronously using the appropriate kernel.
+        """
+        current = (tuple(target), t_th, o_th)
+        if self.result_node is not None and self.last_preview_params == current:
+            return  # preview already matches
+
+        if self.result_node is None:
+            self.ensure_result_layer()
+
+        if _is_default_thresholds(t_th, o_th):
+            result = color_to_alpha_numpy_fast_01(self.original_float, target)
+        else:
+            result = color_to_alpha_numpy(self.original_float, target, t_th, o_th)
+
+        rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
+        final_bytes = rgba[..., [2, 1, 0, 3]].tobytes()
+        self.write_to_node(self.result_node, final_bytes)
+
     def closeEvent(self, event):
         """Cleanup when the dialog is closed with the window X button."""
-        self.pending_job_id = None
-        if self.current_worker and self.current_worker.isRunning():
-            self.current_worker.cancel()
-            self.current_worker.wait(500)
-        self._disconnect_worker(self.current_worker)
-        self.current_worker = None
+        self._stop_worker(500)
         self.remove_result_layer()
         super().closeEvent(event)
 
     def accept(self):
-        self.pending_job_id = None
-        if self.current_worker and self.current_worker.isRunning():
-            self.current_worker.cancel()
-            self.current_worker.wait(1000)
-        self._disconnect_worker(self.current_worker)
-        self.current_worker = None
+        self._stop_worker(1000)
 
         target, t_th, o_th = self.get_params()
-        current_params = (tuple(target), t_th, o_th)
-
-        # Reuse the preview result if it matches the final parameters
-        if (self.result_node is not None and
-            self.last_preview_params == current_params):
-            self.result_node.setName(self.node.name() + " (True Color to Alpha)")
-        else:
-            # Fall back to a fresh calculation (use fast path when applicable)
-            if self.result_node is None:
-                self.ensure_result_layer()
-            if abs(t_th) < 1e-6 and abs(o_th - 1.0) < 1e-6:
-                result = color_to_alpha_numpy_fast_01(self.original_float, target)
-            else:
-                result = color_to_alpha_numpy(self.original_float, target, t_th, o_th)
-            rgba = np.clip(result * 255.0, 0, 255).astype(np.uint8)
-            final_bytes = rgba[..., [2, 1, 0, 3]].tobytes()
-            self.result_node.setName(self.node.name() + " (True Color to Alpha)")
-            self.write_to_node(self.result_node, final_bytes)
-
+        self._finalize_result(target, t_th, o_th)
+        self.result_node.setName(self.node.name() + " (True Color to Alpha)")
         self._quiet_set_visible(self.node, self.original_visible)
 
         if not self.keep_original_cb.isChecked():
@@ -459,14 +481,10 @@ class TrueColorToAlphaDialog(QDialog):
         super().accept()
 
     def reject(self):
-        self.pending_job_id = None
-        if self.current_worker and self.current_worker.isRunning():
-            self.current_worker.cancel()
-            self.current_worker.wait(500)
-        self._disconnect_worker(self.current_worker)
-        self.current_worker = None
+        self._stop_worker(500)
         self.remove_result_layer()
         super().reject()
+
 
 class TrueColorToAlphaExtension(Extension):
     def __init__(self, parent):
@@ -506,5 +524,6 @@ class TrueColorToAlphaExtension(Extension):
 
         dlg = TrueColorToAlphaDialog(node, bounds, original)
         dlg.exec_()
+
 
 Krita.instance().addExtension(TrueColorToAlphaExtension(Krita.instance()))

@@ -10,8 +10,10 @@ PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 LIBS_DIR = os.path.join(PLUGIN_DIR, "libs")
 np = None
 
+
 def version_key(v):
     return tuple(int(x) for x in v.split(".") if x.isdigit())
+
 
 def get_platform_tag():
     system = sys.platform
@@ -35,6 +37,31 @@ def get_platform_tag():
         if machine in ("aarch64", "arm64"):
             return "manylinux_2_17_aarch64"
     return None
+
+
+def _pick_wheel(releases, py_tag, plat_tag):
+    """
+    Select the newest wheel matching the current interpreter and platform.
+    Returns (url, filename) or raises RuntimeError if none match.
+    """
+    candidates = []
+    for version, files in releases.items():
+        for f in files:
+            name = f["filename"]
+            if f"-{py_tag}-{py_tag}-" in name and plat_tag in name:
+                candidates.append((version, f["url"], name))
+
+    if not candidates:
+        raise RuntimeError("No matching wheel found on PyPI")
+
+    candidates.sort(key=lambda x: version_key(x[0]), reverse=True)
+    return candidates[0][1], candidates[0][2]
+
+
+def get_numpy():
+    """Return the loaded numpy module, or None if it has not been loaded yet."""
+    return np
+
 
 def ensure_numpy():
     global np
@@ -73,18 +100,7 @@ def ensure_numpy():
         with urllib.request.urlopen("https://pypi.org/pypi/numpy/json", timeout=30) as r:
             data = json.loads(r.read().decode())
 
-        candidates = []
-        for version, files in data["releases"].items():
-            for f in files:
-                name = f["filename"]
-                if f"-{py_tag}-{py_tag}-" in name and plat_tag in name:
-                    candidates.append((version, f["url"], name))
-
-        if not candidates:
-            raise RuntimeError("No matching wheel found on PyPI")
-
-        candidates.sort(key=lambda x: version_key(x[0]), reverse=True)
-        url, filename = candidates[0][1], candidates[0][2]
+        url, filename = _pick_wheel(data["releases"], py_tag, plat_tag)
 
         os.makedirs(LIBS_DIR, exist_ok=True)
         wheel_path = os.path.join(LIBS_DIR, filename)
